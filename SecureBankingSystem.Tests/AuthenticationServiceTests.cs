@@ -136,6 +136,47 @@ namespace SecureBankingSystem.Tests
             }
         }
 
+        [Fact]
+        public void Login_LockedAccount_DoesNotBlockOtherAccounts()
+        {
+            var (path, database) = CreateDatabase();
+
+            try
+            {
+                string passwordA = "PasswordA123!";
+                string passwordB = "PasswordB123!";
+
+                var userA = CreateUser(CreateLegacyHash(passwordA));
+
+                var userB = new User(
+                    "seconduser",
+                    "second@example.com",
+                    25,
+                    "0400000001",
+                    CreateLegacyHash(passwordB));
+
+                SaveUser(database, userA);
+                SaveUser(database, userB);
+
+                var auth = new AuthenticationService(
+                    new List<User> { userA, userB }, database);
+
+                for (int i = 0; i < 3; i++)
+                {
+                    Assert.Null(auth.Login(
+                        userA.Username, "WrongPassword123!"));
+                }
+
+                Assert.True(database.IsAccountLocked(userA.Username));
+
+                Assert.Same(userB, auth.Login(userB.Username, passwordB));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
         private static (string Path, DatabaseService Database)
             CreateDatabase()
         {
@@ -184,6 +225,113 @@ namespace SecureBankingSystem.Tests
                 32);
 
             return $"{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}";
+        }
+        [Fact]
+        public void Login_ThreeFailedAttempts_LocksAccount()
+        {
+            var (path, database) = CreateDatabase();
+
+            try
+            {
+                string password = "CorrectPassword123!";
+                var user = CreateUser(CreateLegacyHash(password));
+                SaveUser(database, user);
+
+                var auth = new AuthenticationService(
+                    new List<User> { user }, database);
+
+                for (int i = 0; i < 3; i++)
+                {
+                    Assert.Null(auth.Login(
+                        user.Username, "WrongPassword123!"));
+                }
+
+                Assert.True(database.IsAccountLocked(user.Username));
+
+                // Even the correct password must be rejected while locked.
+                Assert.Null(auth.Login(user.Username, password));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Login_SuccessfulLogin_ResetsFailedAttempts()
+        {
+            var (path, database) = CreateDatabase();
+
+            try
+            {
+                string password = "CorrectPassword123!";
+                var user = CreateUser(CreateLegacyHash(password));
+                SaveUser(database, user);
+
+                var auth = new AuthenticationService(
+                    new List<User> { user }, database);
+
+                // One failed attempt.
+                Assert.Null(auth.Login(
+                    user.Username, "WrongPassword123!"));
+
+                // Successful login should clear the counter.
+                Assert.Same(user, auth.Login(user.Username, password));
+
+                // Two new failed attempts should not lock the account.
+                Assert.Null(auth.Login(
+                    user.Username, "WrongPassword123!"));
+
+                Assert.Null(auth.Login(
+                    user.Username, "WrongPassword123!"));
+
+                Assert.False(database.IsAccountLocked(user.Username));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public void Login_AccountLockout_PersistsAfterRestart()
+        {
+            var (path, database) = CreateDatabase();
+
+            try
+            {
+                string password = "CorrectPassword123!";
+                var user = CreateUser(CreateLegacyHash(password));
+                SaveUser(database, user);
+
+                var auth = new AuthenticationService(
+                    new List<User> { user }, database);
+
+                for (int i = 0; i < 3; i++)
+                {
+                    Assert.Null(auth.Login(
+                        user.Username, "WrongPassword123!"));
+                }
+
+                // Simulate restarting the application.
+                var restartedDatabase = new DatabaseService(
+                    $"Data Source={path};Pooling=False");
+
+                var restartedUsers = restartedDatabase.LoadUsers();
+
+                var restartedAuth = new AuthenticationService(
+                    restartedUsers, restartedDatabase);
+
+                Assert.Null(restartedAuth.Login(
+                    user.Username, password));
+
+                Assert.True(
+                    restartedDatabase.IsAccountLocked(user.Username));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
         }
     }
 }

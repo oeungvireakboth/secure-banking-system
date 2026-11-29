@@ -1,5 +1,8 @@
+using System;
 using System.Collections.Generic;
 using Microsoft.Data.Sqlite;
+using System.Globalization;
+
 
 namespace secureBankingSystem.Data
 {
@@ -36,8 +39,13 @@ namespace secureBankingSystem.Data
                     Description TEXT NOT NULL,
                     CreatedAt TEXT NOT NULL
                 );
-            ";
 
+                CREATE TABLE IF NOT EXISTS LoginAttempts (
+                Username TEXT PRIMARY KEY,
+                FailedAttempts INTEGER NOT NULL DEFAULT 0,
+                LockoutUntil TEXT NULL
+                );
+            ";
             command.ExecuteNonQuery();
         }
 
@@ -118,6 +126,151 @@ namespace secureBankingSystem.Data
                 throw new InvalidOperationException(
                     "Password hash could not be updated.");
             }
+        }
+        public bool IsAccountLocked(string username)
+        {
+            using var connection = new SqliteConnection(connectionString);
+            connection.Open();
+
+            using var command = connection.CreateCommand();
+
+            command.CommandText = @"
+            SELECT LockoutUntil
+            FROM LoginAttempts
+            WHERE Username = $username;
+            ";
+
+            command.Parameters.AddWithValue("$username", username);
+
+            object? result = command.ExecuteScalar();
+
+            if (result == null || result == DBNull.Value)
+                return false;
+
+            if (!DateTime.TryParse(
+                Convert.ToString(result),
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind,
+                out DateTime lockoutUntil))
+            {
+                throw new InvalidOperationException(
+                    "Stored account lockout time is invalid.");
+            }
+
+            return lockoutUntil > DateTime.UtcNow;
+        }
+
+        public void RecordFailedLogin(
+            string username,
+            int maxAttempts,
+            TimeSpan lockoutDuration)
+        {
+            if (maxAttempts < 1 || lockoutDuration <= TimeSpan.Zero)
+                throw new ArgumentException("Invalid lockout settings.");
+
+            using var connection = new SqliteConnection(connectionString);
+            connection.Open();
+
+            using var transaction = connection.BeginTransaction();
+
+            int failedAttempts = 0;
+            DateTime? existingLockoutUntil = null;
+
+            using (var selectCommand = connection.CreateCommand())
+            {
+                selectCommand.Transaction = transaction;
+
+                selectCommand.CommandText = @"
+                SELECT FailedAttempts, LockoutUntil
+                FROM LoginAttempts
+                WHERE Username = $username;
+                ";
+
+                selectCommand.Parameters.AddWithValue("$username", username);
+
+                using var reader = selectCommand.ExecuteReader();
+
+                if (reader.Read())
+                {
+                    failedAttempts = reader.GetInt32(0);
+
+                    if (!reader.IsDBNull(1))
+                    {
+                        if (!DateTime.TryParse(
+                            reader.GetString(1),
+                            CultureInfo.InvariantCulture,
+                            DateTimeStyles.RoundtripKind,
+                            out DateTime parsedDate))
+                        {
+                            throw new InvalidOperationException(
+                                "Stored account lockout time is invalid.");
+                        }
+
+                        existingLockoutUntil = parsedDate;
+                    }
+                }
+            }
+
+            DateTime now = DateTime.UtcNow;
+
+            // Do not extend an existing active lockout.
+            if (existingLockoutUntil > now)
+            {
+                transaction.Commit();
+                return;
+            }
+
+            // Start a fresh count after an expired lockout.
+            if (existingLockoutUntil.HasValue)
+                failedAttempts = 0;
+
+            failedAttempts++;
+
+            string? newLockoutUntil = failedAttempts >= maxAttempts
+                ? now.Add(lockoutDuration).ToString("O")
+                : null;
+
+            using var upsertCommand = connection.CreateCommand();
+            upsertCommand.Transaction = transaction;
+
+            upsertCommand.CommandText = @"
+            INSERT INTO LoginAttempts
+            (Username, FailedAttempts, LockoutUntil)
+            VALUES
+            ($username, $failedAttempts, $lockoutUntil)
+            ON CONFLICT(Username) DO UPDATE SET
+            FailedAttempts = $failedAttempts,
+            LockoutUntil = $lockoutUntil;
+    ";
+
+            upsertCommand.Parameters.AddWithValue("$username", username);
+            upsertCommand.Parameters.AddWithValue(
+                "$failedAttempts", failedAttempts);
+
+            upsertCommand.Parameters.AddWithValue(
+                "$lockoutUntil",
+                newLockoutUntil == null ? DBNull.Value : newLockoutUntil);
+
+            upsertCommand.ExecuteNonQuery();
+
+            transaction.Commit();
+        }
+
+        public void ResetLoginAttempts(string username)
+        {
+            using var connection = new SqliteConnection(connectionString);
+            connection.Open();
+
+            using var command = connection.CreateCommand();
+
+            command.CommandText = @"
+        DELETE FROM LoginAttempts
+        WHERE Username = $username;
+    ";
+
+            command.Parameters.AddWithValue("$username", username);
+
+            command.ExecuteNonQuery();
         }
 
         public void SaveTransaction(string username, string description)

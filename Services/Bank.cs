@@ -156,13 +156,10 @@ namespace secureBankingSystem.Services
             Console.WriteLine("Updated balance: $" + user.Balance);
         }
 
-        // Allows the user to attempt login up to 3 times
+        // Allows login attempts while enforcing account-specific lockouts
         public void StartLogin()
         {
-            int attempts = 0;
-            const int maxAttempts = 3;
-
-            while (attempts < maxAttempts)
+            while (true)
             {
                 Console.Write("\nEnter username: ");
                 string username = Console.ReadLine() ?? "";
@@ -184,23 +181,21 @@ namespace secureBankingSystem.Services
                     password = Console.ReadLine() ?? "";
                 }
 
-                User? loggedInUser = authenticationService.Login(username, password);
+                User? loggedInUser = authenticationService.Login(
+                    username, password);
 
                 if (loggedInUser != null)
                 {
                     Console.WriteLine("\nLogin successful.");
                     Console.WriteLine("Welcome to the bank system.");
 
-                    // Opens the banking menu for the logged-in user
                     BankingMenu(loggedInUser);
                     return;
                 }
 
-                attempts++;
-                Console.WriteLine($"\nInvalid username or password. Attempts remaining: {maxAttempts - attempts}");
+                Console.WriteLine(
+                    "\nInvalid username or password, or account temporarily locked.");
             }
-
-            Console.WriteLine("\nToo many failed attempts. Access denied.");
         }
 
         // Collects user details, validates them, and stores the new user
