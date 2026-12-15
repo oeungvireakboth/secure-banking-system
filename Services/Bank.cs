@@ -161,8 +161,11 @@ namespace secureBankingSystem.Services
         {
             while (true)
             {
-                Console.Write("\nEnter username: ");
+                Console.Write("Enter username (or type 0 to go back): ");
                 string username = Console.ReadLine() ?? "";
+
+                if (username == "0")
+                    return;
 
                 while (string.IsNullOrWhiteSpace(username))
                 {
