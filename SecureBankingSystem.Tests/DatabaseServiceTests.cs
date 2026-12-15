@@ -197,5 +197,83 @@ namespace SecureBankingSystem.Tests
             }
         }
 
+        [Fact]
+        public void RecordFailedLogin_AlreadyLocked_DoesNotExtendLockout()
+        {
+            string databasePath = Path.Combine(
+                Path.GetTempPath(),
+                Guid.NewGuid() + ".db");
+
+            try
+            {
+                string connectionString =
+                    $"Data Source={databasePath};Pooling=False";
+
+                var database = new DatabaseService(connectionString);
+                database.InitializeDatabase();
+
+                // Trigger the lockout.
+                for (int i = 0; i < 3; i++)
+                {
+                    database.RecordFailedLogin(
+                        "testuser", 3, TimeSpan.FromMinutes(15));
+                }
+
+                DateTime originalLockout;
+
+                // Read the original lockout expiry.
+                using (var connection = new SqliteConnection(connectionString))
+                {
+                    connection.Open();
+
+                    using var command = connection.CreateCommand();
+                    command.CommandText = @"
+                SELECT LockoutUntil
+                FROM LoginAttempts
+                WHERE Username = $username;
+            ";
+
+                    command.Parameters.AddWithValue("$username", "testuser");
+
+                    originalLockout = DateTime.Parse(
+                        (string)command.ExecuteScalar()!,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind);
+                }
+
+                // Another failed attempt must not extend the lockout.
+                database.RecordFailedLogin(
+                    "testuser", 3, TimeSpan.FromMinutes(15));
+
+                DateTime updatedLockout;
+
+                using (var connection = new SqliteConnection(connectionString))
+                {
+                    connection.Open();
+
+                    using var command = connection.CreateCommand();
+                    command.CommandText = @"
+                SELECT LockoutUntil
+                FROM LoginAttempts
+                WHERE Username = $username;
+            ";
+
+                    command.Parameters.AddWithValue("$username", "testuser");
+
+                    updatedLockout = DateTime.Parse(
+                        (string)command.ExecuteScalar()!,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.RoundtripKind);
+                }
+
+                Assert.Equal(originalLockout, updatedLockout);
+            }
+            finally
+            {
+                if (File.Exists(databasePath))
+                    File.Delete(databasePath);
+            }
+        }
+
     }
 }

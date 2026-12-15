@@ -228,22 +228,45 @@ namespace secureBankingSystem.Services
             Console.Write("Enter Email: ");
             string email = Console.ReadLine() ?? "";
 
-            while (string.IsNullOrWhiteSpace(email) || !email.Contains("@") || !email.Contains(".com"))
+            while (true)
             {
-                Console.WriteLine("Invalid email. Please enter a valid email address.");
+                if (string.IsNullOrWhiteSpace(email) ||
+                    !System.Net.Mail.MailAddress.TryCreate(email, out var parsedEmail) ||
+                    parsedEmail.Address != email)
+                {
+                    Console.WriteLine("Invalid email format. Please enter a valid email address.");
+                }
+                else if (EmailExists(email))
+                {
+                    Console.WriteLine("That email is already registered. Please use a different email address.");
+                }
+                else
+                {
+                    break;
+                }
+
                 Console.Write("Enter Email: ");
                 email = Console.ReadLine() ?? "";
             }
 
+
             Console.Write("Enter Age: ");
-            string ageInput = Console.ReadLine() ?? "";
+            string? ageInput = Console.ReadLine();
+
+            if (ageInput == null)
+                return;
+
             int age;
 
             while (!int.TryParse(ageInput, out age) || age < 18 || age > 120)
             {
                 Console.WriteLine("Invalid age. Age must be between 18 and 120.");
                 Console.Write("Enter Age: ");
-                ageInput = Console.ReadLine() ?? "";
+
+                ageInput = Console.ReadLine();
+
+                if (ageInput == null)
+                    return;
             }
 
             Console.Write("Enter Phone (10 digits): ");
@@ -256,13 +279,24 @@ namespace secureBankingSystem.Services
                 phone = Console.ReadLine() ?? "";
             }
 
-            Console.Write("Enter Password (minimum 6 characters): ");
+            Console.Write("Enter Password (minimum 12 characters): ");
             string password = Console.ReadLine() ?? "";
 
-            while (string.IsNullOrWhiteSpace(password) || password.Length < 6)
+            while (string.IsNullOrWhiteSpace(password) ||
+                   password.Length < 12 ||
+                   !password.Any(char.IsUpper) ||
+                   !password.Any(char.IsLower) ||
+                   !password.Any(char.IsDigit) ||
+                   !password.Any(c => !char.IsLetterOrDigit(c)))
             {
-                Console.WriteLine("Password must be at least 6 characters long.");
-                Console.Write("Enter Password (minimum 6 characters): ");
+                Console.WriteLine(
+                    "Password must be at least 12 characters and include:");
+                Console.WriteLine("- One uppercase letter");
+                Console.WriteLine("- One lowercase letter");
+                Console.WriteLine("- One number");
+                Console.WriteLine("- One special character");
+
+                Console.Write("Enter Password: ");
                 password = Console.ReadLine() ?? "";
             }
 
@@ -370,6 +404,21 @@ namespace secureBankingSystem.Services
             foreach (User user in users)
             {
                 if (user.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Checks whether an email already exists
+        private bool EmailExists(string email)
+        {
+            foreach (User user in users)
+            {
+                if (user.Email.Equals(
+                    email, StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }

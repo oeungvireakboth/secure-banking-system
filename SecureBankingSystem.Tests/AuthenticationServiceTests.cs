@@ -177,6 +177,28 @@ namespace SecureBankingSystem.Tests
             }
         }
 
+        [Fact]
+        public void Login_UnknownUsername_ReturnsNullWithoutRecordingAttempt()
+        {
+            var (path, database) = CreateDatabase();
+
+            try
+            {
+                var auth = new AuthenticationService(
+                    new List<User>(), database);
+
+                var result = auth.Login(
+                    "unknownuser", "WrongPassword123!");
+
+                Assert.Null(result);
+                Assert.False(database.IsAccountLocked("unknownuser"));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
         private static (string Path, DatabaseService Database)
             CreateDatabase()
         {
