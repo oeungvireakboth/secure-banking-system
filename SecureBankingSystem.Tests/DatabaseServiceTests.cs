@@ -122,5 +122,80 @@ namespace SecureBankingSystem.Tests
                 }
             }
         }
+
+        [Fact]
+        public void RecordFailedLogin_ExpiredLockout_ResetsFailedAttempts()
+        {
+            string databasePath = Path.Combine(
+                Path.GetTempPath(),
+                Guid.NewGuid() + ".db");
+
+            try
+            {
+                string connectionString =
+                    $"Data Source={databasePath};Pooling=False";
+
+                var database = new DatabaseService(connectionString);
+                database.InitializeDatabase();
+
+                // Three failed attempts trigger a lockout.
+                database.RecordFailedLogin(
+                    "testuser", 3, TimeSpan.FromMinutes(15));
+
+                database.RecordFailedLogin(
+                    "testuser", 3, TimeSpan.FromMinutes(15));
+
+                database.RecordFailedLogin(
+                    "testuser", 3, TimeSpan.FromMinutes(15));
+
+                Assert.True(database.IsAccountLocked("testuser"));
+
+                // Simulate the lockout expiring.
+                using (var connection = new SqliteConnection(connectionString))
+                {
+                    connection.Open();
+
+                    using var command = connection.CreateCommand();
+                    command.CommandText = @"
+                UPDATE LoginAttempts
+                SET LockoutUntil = $expired
+                WHERE Username = $username;
+            ";
+
+                    command.Parameters.AddWithValue(
+                        "$expired",
+                        DateTime.UtcNow.AddMinutes(-1).ToString("O"));
+
+                    command.Parameters.AddWithValue("$username", "testuser");
+
+                    command.ExecuteNonQuery();
+                }
+
+                Assert.False(database.IsAccountLocked("testuser"));
+
+                // The next failed attempt should start a fresh count.
+                database.RecordFailedLogin(
+                    "testuser", 3, TimeSpan.FromMinutes(15));
+
+                Assert.False(database.IsAccountLocked("testuser"));
+
+                // Two more failures should trigger a new lockout.
+                database.RecordFailedLogin(
+                    "testuser", 3, TimeSpan.FromMinutes(15));
+
+                Assert.False(database.IsAccountLocked("testuser"));
+
+                database.RecordFailedLogin(
+                    "testuser", 3, TimeSpan.FromMinutes(15));
+
+                Assert.True(database.IsAccountLocked("testuser"));
+            }
+            finally
+            {
+                if (File.Exists(databasePath))
+                    File.Delete(databasePath);
+            }
+        }
+
     }
 }
